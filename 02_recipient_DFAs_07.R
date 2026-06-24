@@ -3,6 +3,7 @@
 # for each bat, do a DFA to assign calls to receiver, for loop through bats
 # Julia Vrtilek, May 2025
 
+# setup ----
 # load packages
 library(MASS)
 library(data.table)
@@ -12,7 +13,7 @@ library(tidyverse)
 setwd("/Users/jkvrtilek/Desktop/OSU/PhD/GitHub/vocal-labeling/")
 
 # load data
-batcalls <- readRDS("vocal_data_2024-pairs_transformed.RDS") %>% 
+batcalls <- readRDS("vocal_data_2024-pairs_2025-12-09_transformed.RDS") %>% 
   mutate(date = as.Date(date)) %>% 
   mutate(session = case_when(date < "2024-07-22" ~ 1,
                              date > "2024-07-21" & date < "2024-07-29" ~ 2,
@@ -25,13 +26,14 @@ batcalls <- readRDS("vocal_data_2024-pairs_transformed.RDS") %>%
 bycaller <- batcalls %>% 
   group_split(caller)
 
+
+# perform one DFA for each bat that called, assigning calls to recipient -----
 # make results df
 results <- setNames(data.frame(matrix(ncol = 13, nrow = 7)),
          c("caller","correct.cases","all.cases","num.recipients","accuracy",
            "range.assign.low","range.assign.high","mean.assign","median.assign",
            "range.call.low","range.call.high","mean.call","median.call"))
 
-# perform one DFA for each bat that called, assigning calls to recipient -----
 for (i in 1:7) {
   results$caller[i] <- bycaller[[i]]$caller[1]
   results$num.recipients[i] <- length(unique(bycaller[[i]]$receiver))
@@ -99,7 +101,7 @@ for (i in 1:7) {
 }
 
 
-# sanity check - assign calls to SESSION instead of recipient ----
+# sanity check - within bat, assign calls to SESSION instead of recipient ----
 # make results df
 sess_results <- setNames(data.frame(matrix(ncol = 12, nrow = 7)),
                          c("caller","correct.cases","all.cases","accuracy",
@@ -173,8 +175,7 @@ for (i in 1:7) {
 }
 
 
-# permutation tests randomizing receiver for each call, within caller -----
-
+# permutation test randomizing receiver for each call, within caller -----
 # assign number of permutations
 perms <- 1000
 
@@ -186,17 +187,15 @@ temp <- setNames(data.frame(matrix(ncol = 11, nrow = perms)),
 perm.test <- rep(list(temp),7)
 names(perm.test) <- c(unique(batcalls$caller))
 
-start <- Sys.time()
-
 for (i in 1:7) {
   
   for (j in 1:perms) {
     
     random.data <- bycaller[[i]] %>% 
-      mutate(receiver.sim = sample(receiver, replace = F))
+      mutate(receiver.rand = sample(receiver, replace = F))
     
     # classify calls to simulated receiver using dfa without cross validation
-    dfa.rand <- lda(receiver.sim ~ 
+    dfa.rand <- lda(receiver.rand ~ 
                       duration+    
                       meanfreq+    
                       sd+          
@@ -238,7 +237,7 @@ for (i in 1:7) {
     # get classification matrix
     predictions.rand <- predict(dfa.rand)
     random.data$prediction.rand <- predictions.rand$class
-    cm <- table(random.data$prediction.rand, random.data$receiver.sim)
+    cm <- table(random.data$prediction.rand, random.data$receiver.rand)
     
     # get overall correct classification rate (accuracy)
     # this is the best accuracy estimate
@@ -261,8 +260,6 @@ for (i in 1:7) {
   
 }
 
-end <- Sys.time()
-
 # make overall results table for permuting receiver
 table1 <- setNames(data.frame(matrix(ncol = 5, nrow = 7)),
                    c("caller","ind.accuracy","mean.perm.acc","p","ind.minus.mean.perm"))
@@ -276,53 +273,46 @@ for (i in 1:7) {
 }
 
 
-# permutation tests swapping calls from a whole session to diff receiver ----
+# permutation test swapping a whole session to diff receiver, within caller ----
 sess.perm <- rep(list(temp),7)
 names(sess.perm) <- c(unique(batcalls$caller))
-
-start <- Sys.time()
 
 for (i in 1:7) {
   
   for (j in 1:perms) {
     
+    # get list of all possible receiver-session combos
     sess <- expand_grid(caller = bycaller[[i]]$caller[1],
                         receiver = sort(unique(batcalls$receiver)),
                         session = 1:3) %>% 
       filter(caller != receiver) %>% 
       mutate(ID = paste(receiver,session, sep = "_")) %>% 
-      dplyr::select(ID)
+      dplyr::select(ID, receiver)
     
-    sess.sim <- sess %>% 
-      mutate(ID.sim = sample(sess$ID, replace = F))
+    # assign random receiver to each session
+    sess.rand <- sess %>% 
+      mutate(rand.rec = sample(sess$receiver, replace = F))
     
-    calls.sim <- bycaller[[i]] %>%
+    # match real calls to random receiver
+    calls <- bycaller[[i]] %>%
       dplyr::select(sound.files:session) %>% 
       mutate(ID = paste(receiver,session, sep = "_"))
     
-    calls.sim$ID.sim <- 
-      sess.sim$ID.sim[match(calls.sim$ID, sess.sim$ID)]
-    
-    calls.sim2 <- calls.sim %>% 
-      mutate(receiver.sim = substr(ID.sim, 1, 5))
+    calls$rand.rec <- sess.rand$rand.rec[match(calls$ID, sess.rand$ID)]
     
     # if a bat called in ≤3 sessions, occasionally randomization results in only one recipient
-    while (length(unique(calls.sim2$receiver.sim)) == 1) {
-      sess.sim <- sess %>% 
-        mutate(ID.sim = sample(sess$ID, replace = F))
+    while (length(unique(calls$rand.rec)) == 1) {
+      sess.rand <- sess %>% 
+        mutate(rand.rec = sample(sess$receiver, replace = F))
       
-      calls.sim <- bycaller[[i]] %>%
+      calls <- bycaller[[i]] %>%
         dplyr::select(sound.files:session) %>% 
         mutate(ID = paste(receiver,session, sep = "_"))
       
-      calls.sim$ID.sim <- 
-        sess.sim$ID.sim[match(calls.sim$ID, sess.sim$ID)]
-      
-      calls.sim2 <- calls.sim %>% 
-        mutate(receiver.sim = substr(ID.sim, 1, 5))
+      calls$rand.rec <- sess.rand$rand.rec[match(calls$ID, sess.rand$ID)]
     } 
     
-    dfa.rand <- lda(receiver.sim ~ 
+    dfa.rand <- lda(rand.rec ~ 
                       duration+    
                       meanfreq+    
                       sd+          
@@ -359,12 +349,12 @@ for (i in 1:7) {
                       meanslope+
                       segments,
                     CV=F, 
-                    data=calls.sim2)
+                    data=calls)
     
     # get classification matrix
     predictions.rand <- predict(dfa.rand)
-    calls.sim2$prediction.rand <- predictions.rand$class
-    cm <- table(calls.sim2$prediction.rand, calls.sim2$receiver.sim)
+    calls$prediction.rand <- predictions.rand$class
+    cm <- table(calls$prediction.rand, calls$rand.rec)
     
     # get overall correct classification rate (accuracy)
     # this is the best accuracy estimate
@@ -386,21 +376,17 @@ for (i in 1:7) {
   }
 }
 
-end <- Sys.time()
-
 # get p values
-pvalues2 <- rep(NA,7)
+pvalues <- rep(NA,7)
 
 for (i in 1:7) {
-  pvalues2[i] <- mean(sess.perm[[i]]$accuracy >= results$accuracy[i])
+  pvalues[i] <- mean(sess.perm[[i]]$accuracy >= results$accuracy[i])
 }
 
-pvalues2
 
-# make plots ----
-
-# Plot 1: 7 rows sorted by total number of calls, expected distribution for each bat with marker for observed
-# maybe also set size of observed marker to number of calls
+# make plot ----
+# 7 rows sorted by total number of calls
+# expected distribution for each bat with marker for observed
 bat.order <- results %>%
   arrange(all.cases) %>%
   pull(caller)
@@ -415,46 +401,7 @@ sess.perms <- rbindlist(sess.perm, idcol = T) %>%
 
 ggplot(data = all.perms, aes(y = caller, x = accuracy)) +
   stat_histinterval() +
-  stat_histinterval(data = sess.perms, color = "green") +
+  #stat_histinterval(data = sess.perms, color = "green") +
   geom_point(data = results, shape = "triangle", color = "red", size = 3) +
   geom_point(data = sess_results, shape = "square", color = "blue", size = 2) +
   theme_bw()
-
-
-# Plot 2: Take observed-expected, plot a dot for each bat
-# see superb starlings Nature paper, Supplementary Figure 5
-
-d4 <- results %>%
-  dplyr::select(caller, accuracy) %>%
-  mutate(expected = NA)
-
-for (k in 1:7) {
-  d4$expected[k] <- mean(perm.test[[k]]$accuracy)
-}
-
-d5 <- d4 %>%
-  mutate(obs_exp = accuracy - expected)
-
-perm.accuracy <- setNames(data.frame(matrix(ncol = 3, nrow = 7)),
-                          c("caller","low.exp","high.exp"))
-perm.accuracy$caller <- unique(batcalls$caller)
-
-for (l in 1:7) {
-  perm.accuracy$low.exp[l] <- round(quantile(perm.test[[l]]$accuracy, probs = 0.025, na.rm=T),3)
-  perm.accuracy$high.exp[l] <- round(quantile(perm.test[[l]]$accuracy, probs = 0.975, na.rm=T),3)
-}
-
-perms.mean <- mean(all.perms$accuracy)
-perms.low <- round(quantile(all.perms$accuracy, probs = 0.025, na.rm=T),3)
-perms.high <- round(quantile(all.perms$accuracy, probs = 0.975, na.rm=T),3)
-
-ggplot(data = d5) +
-  geom_point(aes(x = 0.5, y = obs_exp)) +
-  ylab("observed minus average expected accuracy of assigning call to receiver") +
-  geom_errorbar(aes(x = 0.53, ymin=perms.low, ymax=perms.high, width=.01)) +
-  theme_bw() +
-  theme(legend.position= 'none',
-        axis.text.x = element_blank(),
-        axis.title.x = element_blank())
-
-
